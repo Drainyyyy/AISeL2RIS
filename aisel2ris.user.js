@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         AISeL2RIS
 // @namespace    https://github.com/Drainyyyy/AISeL2RIS
-// @version      1.0.0
-// @description  Export AIS Electronic Library (AISeL) search results to cleanly classified, Zotero-ready RIS files with category and individual article selection.
+// @version      1.1.0
+// @description  Export all AIS Electronic Library (AISeL) search results (even >3,000) to cleanly classified, Zotero-ready RIS files with AISeL & AISeL2RIS category sorting, selection, and 1-click direct download.
 // @author       JR
 // @match        https://aisel.aisnet.org/do/search*
 // @match        http://aisel.aisnet.org/do/search*
@@ -10,13 +10,17 @@
 // @updateURL    https://raw.githubusercontent.com/Drainyyyy/AISeL2RIS/main/aisel2ris.user.js
 // @downloadURL  https://raw.githubusercontent.com/Drainyyyy/AISeL2RIS/main/aisel2ris.user.js
 // @supportURL   https://github.com/Drainyyyy/AISeL2RIS/issues
+// @run-at       document-start
 // @grant        none
 // @license      MIT
 // ==/UserScript==
 
 (function() {
     'use strict';
-    console.log("[AISeL2RIS] AISeL2RIS is active. https://github.com/Drainyyyy/AISeL2RIS");
+
+    const REPO_URL = "https://github.com/Drainyyyy/AISeL2RIS";
+    const SCRIPT_VERSION = "1.1.0";
+    console.log(`[AISeL2RIS] v${SCRIPT_VERSION} is active. ${REPO_URL}`);
 
     // =========================================================================
     // 1. Constants, Brand Assets & AISeL Venue Knowledge Base
@@ -24,11 +28,50 @@
 
     const LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="24" height="24" aria-hidden="true"><rect width="128" height="128" rx="24" fill="#1e2a36"/><path d="M30 44V24h22v6h46v14" fill="#e8e1d3"/><path d="M36 44V34h22v4h34v6" fill="#cfc5b0"/><rect x="18" y="44" width="92" height="66" rx="4" fill="#6b4a36"/><rect x="40" y="54" width="48" height="26" rx="2" fill="#e8e1d3" stroke="#c2a66b" stroke-width="3"/><text x="65.5" y="74" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" letter-spacing="3" text-anchor="middle" fill="#1e2a36">RIS</text><path d="M64 84v17M57 94l7 7 7-7M55 107h18" fill="none" stroke="#c2a66b" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
+    const DOWNLOAD_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M6 9l4 4 4-4M4 16h12"/></svg>`;
+
+    const GITHUB_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>`;
+
     const SPINNER_SVG = `<svg class="aisel2ris-spin" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10"/></svg>`;
 
+    // AISeL's coarse 3-way container classification (`publication_type` in Digital Commons)
+    const AISEL_TYPES = [
+        {
+            id: "Journal",
+            label: "Journal",
+            order: 1,
+            color: "#0b5cab",
+            bg: "#eff6ff",
+            border: "#bfdbfe",
+            description: "AISeL 'Journal' container (ir_journal): Journals using Volume/Issue structure (including editorials inside issues)."
+        },
+        {
+            id: "Conference",
+            label: "Conference",
+            order: 2,
+            color: "#1e6f50",
+            bg: "#ecfdf5",
+            border: "#a7f3d0",
+            description: "AISeL 'Conference' container (ir_event): Multi-track conference proceedings (also contains HICSS minitrack intros, panels & keynotes)."
+        },
+        {
+            id: "Series",
+            label: "Series",
+            order: 3,
+            color: "#7c3aed",
+            bg: "#f5f3ff",
+            border: "#ddd6fe",
+            description: "AISeL 'Series' container (ir_series): Flat-numbered series — includes many full conferences (e.g. ECIS 2019–2023, PACIS ≤2023, WI, ACIS, ICEB), TREOs, Sprouts working papers & preprints."
+        }
+    ];
+
+    const AISEL_TYPE_MAP = Object.fromEntries(AISEL_TYPES.map((t) => [t.id, t]));
+
+    // AISeL2RIS fine-grained scholarly categories for clean Zotero RIS import
     const CATEGORIES = [
         {
             id: "journal",
+            order: 1,
             label: "Journal Articles",
             shortLabel: "Journal",
             risBadge: "JOUR",
@@ -40,6 +83,7 @@
         },
         {
             id: "conference",
+            order: 2,
             label: "Conference Papers",
             shortLabel: "Conference",
             risBadge: "CONF",
@@ -47,10 +91,11 @@
             bg: "#ecfdf5",
             border: "#a7f3d0",
             core: true,
-            description: "Full papers in conference proceedings (ICIS, ECIS, HICSS, AMCIS, PACIS, WI, ACIS, etc.)"
+            description: "Full papers in conference proceedings (ICIS, ECIS, HICSS, AMCIS, PACIS, WI, ACIS, etc. — including proceedings stored as AISeL 'Series')"
         },
         {
             id: "rip",
+            order: 3,
             label: "Research-in-Progress & Short Papers",
             shortLabel: "RIP / Short",
             risBadge: "CONF",
@@ -62,6 +107,7 @@
         },
         {
             id: "workshop",
+            order: 4,
             label: "Workshops & SIG Symposia",
             shortLabel: "Workshop / SIG",
             risBadge: "CONF",
@@ -73,6 +119,7 @@
         },
         {
             id: "treo",
+            order: 5,
             label: "TREOs, Posters & Presentations",
             shortLabel: "TREO / Poster",
             risBadge: "CONF",
@@ -84,6 +131,7 @@
         },
         {
             id: "panel",
+            order: 6,
             label: "Panels, Keynotes & Minitrack Intros",
             shortLabel: "Panel / Intro",
             risBadge: "CONF/JOUR",
@@ -95,6 +143,7 @@
         },
         {
             id: "preprint",
+            order: 7,
             label: "Preprints, Working Papers & Reports",
             shortLabel: "Preprint / Report",
             risBadge: "UNPB/RPRT",
@@ -106,6 +155,7 @@
         },
         {
             id: "book",
+            order: 8,
             label: "Books, Chapters & Cases",
             shortLabel: "Book / Chapter",
             risBadge: "CHAP/BOOK",
@@ -117,6 +167,7 @@
         },
         {
             id: "video",
+            order: 9,
             label: "Video & Session Recordings",
             shortLabel: "Video",
             risBadge: "VIDEO",
@@ -128,6 +179,7 @@
         },
         {
             id: "other",
+            order: 10,
             label: "Other Repository Items",
             shortLabel: "Other",
             risBadge: "GEN",
@@ -162,6 +214,8 @@
         jitta: { title: "Journal of Information Technology Theory and Application", abbr: "JITTA", issn: "1532-3416", publisher: "Association for Information Systems" },
         ijispm: { title: "International Journal of Information Systems and Project Management", abbr: "IJISPM", issn: "2182-7796", publisher: "Association for Information Systems" },
         jmwais: { title: "Journal of the Midwest Association for Information Systems", abbr: "JMWAIS", issn: "2472-8818", publisher: "Midwest Association for Information Systems" },
+        jsais: { title: "The Journal of the Southern Association for Information Systems", abbr: "JSAIS", issn: "2325-4688", publisher: "Southern Association for Information Systems" },
+        itd: { title: "Information Technology for Development", abbr: "ITD", issn: "0268-1102", publisher: "Taylor & Francis" },
         sim: { title: "Systèmes d'Information et Management", abbr: "SIM", issn: "1260-4984", publisher: "ESKA", lang: "fr" },
         relcasi: { title: "Revista Latinoamericana y del Caribe de la Asociación de Sistemas de Información", abbr: "RELCASI", issn: "2327-5839", publisher: "Association for Information Systems" },
         emarkets: { title: "Electronic Markets", abbr: "EM", issn: "1019-6781", publisher: "Springer" }
@@ -226,11 +280,13 @@
         december: "12", dec: "12"
     };
 
-    const RENDER_BATCH_SIZE = 80;
+    const REFER_EXPORT_LIMIT = 3000;
+    const SLICE_CONCURRENCY = 4;
     const ENRICH_CONCURRENCY = 6;
+    const RENDER_BATCH_SIZE = 100;
 
     // =========================================================================
-    // 2. Passive Search Query Tracking (YUI3 AJAX + URL + Advanced Search Form)
+    // 2. Passive Search Query Tracking & Full-Export Batching (>3,000 Support)
     // =========================================================================
 
     let lastObservedResultsJsonUrl = null;
@@ -246,14 +302,13 @@
         }
     }
 
-    // Check already-completed resource entries in case YUI3 fired before script init
     if (typeof performance !== "undefined" && typeof performance.getEntriesByType === "function") {
         for (const entry of performance.getEntriesByType("resource")) {
             captureResultsUrl(entry.name);
         }
     }
 
-    // Passively observe future YUI3 XHR calls for facet clicks & pagination
+    // Hook XHR immediately at `document-start` so every YUI3 search/facet call is captured
     const origXhrOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function(method, url, ...rest) {
         captureResultsUrl(typeof url === "string" ? url : String(url ?? ""));
@@ -261,77 +316,343 @@
     };
 
     /**
-     * Builds the exact AISeL native Bibliography Export (`/do/search/results/refer`) URL
-     * matching the active search query, sidebar facets, sort order, and advanced filters.
+     * Extracts clean, authoritative search parameters (`URLSearchParams`) for the current AISeL search,
+     * avoiding AISeL's YUI3 pushState bug (`&facet=p&facet=u...` single-character params).
      */
-    function buildReferExportUrl() {
-        const exportUrl = new URL("/do/search/results/refer", window.location.origin);
+    function extractCleanSearchParams() {
+        const clean = new URLSearchParams();
 
-        // Priority 1: If YUI3 has issued a live `/do/search/results/json` request (facets/sort/query),
-        // mirror its exact parameters.
+        const appendParamSafely = (k, v) => {
+            if (!k || v === undefined || v === null) return;
+            const strVal = String(v).trim();
+            if (!strVal) return;
+            if (k === "start" || k === "format" || k === "dlt" || k === "callback" || k === "search" || k === "query") return;
+            // Filter out YUI3's broken character-by-character pushState facet bug (valid facets always look like `field:value`)
+            if (k === "facet" && (!strVal.includes(":") || strVal.length < 3)) return;
+            clean.append(k, strVal);
+        };
+
+        // Priority 1: Live XHR URL issued by AISeL's YUI3 search engine
         if (lastObservedResultsJsonUrl) {
-            const jsonParams = new URL(lastObservedResultsJsonUrl, window.location.origin).searchParams;
-            for (const [k, v] of jsonParams.entries()) {
-                if (k === "start" || k === "format" || k === "dlt" || k === "callback") continue;
-                if (k === "facet" && !v.trim()) continue;
-                exportUrl.searchParams.append(k, v);
+            const xhrParams = new URL(lastObservedResultsJsonUrl, window.location.origin).searchParams;
+            for (const [k, v] of xhrParams.entries()) {
+                appendParamSafely(k, v);
             }
         } else {
-            // Priority 2: Combine current page query parameters + `#advanced-search` form if on `/do/search/advanced`
-            const pageParams = new URL(window.location.href).searchParams;
-            const advForm = document.querySelector("form#advanced-search");
+            // Priority 2: Canonical `return_to` URL encoded in `#save-search-submit` if present
+            let sourceParams = null;
+            const saveLink = document.querySelector("a#save-search-submit[href]");
+            if (saveLink) {
+                try {
+                    const loginUrl = new URL(saveLink.href, window.location.origin);
+                    const returnTo = loginUrl.searchParams.get("return_to");
+                    if (returnTo) {
+                        sourceParams = new URL(returnTo, window.location.origin).searchParams;
+                    }
+                } catch {
+                    sourceParams = null;
+                }
+            }
+
+            const advForm = document.querySelector("#advanced-search form, form#advanced-search");
             const isOnAdvancedPage = window.location.pathname.includes("/advanced") && advForm;
 
             if (isOnAdvancedPage) {
                 const formData = new FormData(advForm);
                 for (const [k, v] of formData.entries()) {
-                    const strVal = String(v).trim();
-                    if (!strVal || k === "start" || k === "format" || k === "search") continue;
-                    exportUrl.searchParams.append(k, strVal);
+                    appendParamSafely(k, v);
                 }
             } else {
-                for (const [k, v] of pageParams.entries()) {
-                    if (k === "start" || k === "format" || k === "dlt") continue;
-                    if (k === "facet" && !v.trim()) continue;
-                    exportUrl.searchParams.append(k, v);
+                const urlParams = sourceParams || new URL(window.location.href).searchParams;
+                for (const [k, v] of urlParams.entries()) {
+                    appendParamSafely(k, v);
                 }
-            }
-
-            // Ensure live search box edits are reflected if `q` wasn't in URL yet
-            if (!exportUrl.searchParams.get("q")) {
-                const liveQ = document.querySelector('#local-search input[name="q"], #advanced-search input[name="q"], input[name="q"]');
-                if (liveQ && liveQ.value.trim()) {
-                    exportUrl.searchParams.set("q", liveQ.value.trim());
+                // Merge hidden `.facet-hidden` inputs maintained by YUI3 inside `#basic-search-form`
+                const existingFacets = new Set(clean.getAll("facet"));
+                for (const hiddenFacet of document.querySelectorAll('form#basic-search-form input.facet-hidden[name="facet"]')) {
+                    const fv = (hiddenFacet.value || "").trim();
+                    if (fv && fv.includes(":") && !existingFacets.has(fv)) {
+                        clean.append("facet", fv);
+                        existingFacets.add(fv);
+                    }
                 }
-            }
-
-            // Default context to AISeL (509156) if neither context nor fq is set
-            if (!exportUrl.searchParams.has("context") && !exportUrl.searchParams.has("fq")) {
-                exportUrl.searchParams.set("context", "509156");
             }
         }
 
-        // Always start export at index 0 so browsing page 2+ doesn't skip earlier hits
-        exportUrl.searchParams.set("start", "0");
-        if (!exportUrl.searchParams.has("sort")) {
-            exportUrl.searchParams.set("sort", "score");
+        // Ensure `q` fallback from visible search inputs if still absent
+        if (!clean.has("q")) {
+            const qInput = document.querySelector('#simple-search, #search-string, input[name="q"]');
+            if (qInput && qInput.value.trim()) {
+                clean.set("q", qInput.value.trim());
+            }
         }
-        exportUrl.searchParams.set("dlt", `Export${Math.floor(10000 + Math.random() * 89999)}`);
 
-        return exportUrl.href;
+        if (!clean.has("context") && !clean.has("fq")) {
+            clean.set("context", "509156");
+        }
+        if (!clean.has("sort")) {
+            clean.set("sort", "score");
+        }
+
+        return clean;
+    }
+
+    function buildEndpointUrl(endpointPath, baseParams, extraFacets = [], startOffset = 0) {
+        const u = new URL(endpointPath, window.location.origin);
+        const existingFacets = new Set();
+
+        for (const [k, v] of baseParams.entries()) {
+            u.searchParams.append(k, v);
+            if (k === "facet") existingFacets.add(v);
+        }
+        for (const ef of extraFacets) {
+            if (ef && !existingFacets.has(ef)) {
+                u.searchParams.append("facet", ef);
+                existingFacets.add(ef);
+            }
+        }
+        u.searchParams.set("start", String(startOffset));
+        if (endpointPath.endsWith("/refer")) {
+            u.searchParams.set("dlt", `Export${Math.floor(10000 + Math.random() * 89999)}`);
+        }
+        return u.href;
     }
 
     /**
-     * Collects direct PDF links already visible on the current search results DOM for zero-cost enrichment.
+     * Parses Solr `facet_fields` regardless of whether Digital Commons returns
+     * `[val, count, val, count]`, `[[val, count], ...]`, or `{ val: count }`.
      */
+    function parseSolrFacetCounts(rawField) {
+        const result = [];
+        if (!rawField) return result;
+
+        if (Array.isArray(rawField)) {
+            if (rawField.length > 0 && Array.isArray(rawField[0])) {
+                for (const [name, cnt] of rawField) {
+                    const n = Number(cnt);
+                    if (name && n > 0) result.push({ value: String(name), count: n });
+                }
+            } else if (rawField.length > 0 && typeof rawField[0] === "object" && rawField[0] !== null) {
+                for (const entry of rawField) {
+                    const name = entry.name ?? entry.value ?? entry.label;
+                    const n = Number(entry.count ?? 0);
+                    if (name && n > 0) result.push({ value: String(name), count: n });
+                }
+            } else {
+                for (let i = 0; i + 1 < rawField.length; i += 2) {
+                    const name = rawField[i];
+                    const n = Number(rawField[i + 1]);
+                    if (name && n > 0) result.push({ value: String(name), count: n });
+                }
+            }
+        } else if (typeof rawField === "object") {
+            for (const [name, cnt] of Object.entries(rawField)) {
+                const n = Number(cnt);
+                if (name && n > 0) result.push({ value: name, count: n });
+            }
+        }
+        return result;
+    }
+
+    async function fetchSearchJsonMeta(baseParams, extraFacets, startOffset, userSignal) {
+        const url = buildEndpointUrl("/do/search/results/json", baseParams, extraFacets, startOffset);
+        const signal = userSignal
+            ? AbortSignal.any([userSignal, AbortSignal.timeout(30000)])
+            : AbortSignal.timeout(30000);
+        const resp = await fetch(url, { credentials: "same-origin", signal });
+        if (!resp.ok) {
+            throw new Error(`AISeL JSON search endpoint returned HTTP ${resp.status}`);
+        }
+        const data = await resp.json();
+        return {
+            numFound: Number(data.num_found ?? 0),
+            docs: Array.isArray(data.docs) ? data.docs : [],
+            facetFields: data.facet_counts?.facet_fields || {}
+        };
+    }
+
+    async function fetchReferBatch(baseParams, extraFacets, startOffset, userSignal) {
+        const url = buildEndpointUrl("/do/search/results/refer", baseParams, extraFacets, startOffset);
+        const signal = userSignal
+            ? AbortSignal.any([userSignal, AbortSignal.timeout(60000)])
+            : AbortSignal.timeout(60000);
+        const resp = await fetch(url, { credentials: "same-origin", signal });
+        if (!resp.ok) {
+            throw new Error(`AISeL export endpoint returned HTTP ${resp.status}`);
+        }
+        const text = await resp.text();
+        return parseReferExport(text);
+    }
+
+    async function runPool(items, concurrency, workerFn) {
+        let idx = 0;
+        const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+            while (idx < items.length) {
+                const current = idx++;
+                await workerFn(items[current], current);
+            }
+        });
+        await Promise.all(runners);
+    }
+
+    function getRawRecordDedupKey(raw) {
+        const u = normalizeAiselUrl((raw["%U"] || [])[0] || "");
+        if (u) return u;
+        const t = cleanWhitespace((raw["%T"] || []).join(" ")).toLowerCase();
+        const a = cleanWhitespace((raw["%A"] || [])[0] || "").toLowerCase();
+        const d = cleanWhitespace((raw["%D"] || [])[0] || "");
+        return `${t}|${a}|${d}`;
+    }
+
+    /**
+     * Fetches ALL matching records for the active AISeL search (bypassing both the 25-per-page view
+     * AND the 3,000-record single-export cap) while tagging every record with its exact AISeL
+     * `Publication Type` (`Journal`, `Conference`, or `Series`).
+     */
+    async function fetchAllSearchRecords(onProgress, userSignal) {
+        const baseParams = extractCleanSearchParams();
+        const pdfMap = harvestVisibleDomPdfLinks();
+
+        // 1. Inspect total count & AISeL `publication_type` facet distribution via JSON endpoint
+        let initialMeta = null;
+        try {
+            initialMeta = await fetchSearchJsonMeta(baseParams, [], 0, userSignal);
+            for (const doc of initialMeta.docs) {
+                if (doc.url && doc.download_format === "pdf" && doc.download_link) {
+                    pdfMap.set(normalizeAiselUrl(doc.url), normalizeAiselUrl(doc.download_link));
+                }
+            }
+        } catch {
+            // Fallback gracefully to direct Refer export if JSON endpoint is unavailable
+            initialMeta = null;
+        }
+
+        const totalExpected = initialMeta?.numFound ?? getTotalResultsOnPage() ?? 0;
+        if (initialMeta && totalExpected === 0) {
+            return { records: [], totalExpected: 0 };
+        }
+
+        if (totalExpected > 0) {
+            onProgress?.(0, totalExpected);
+        }
+
+        // Determine whether user already filtered by `publication_type` in AISeL sidebar
+        const activeFacets = baseParams.getAll("facet");
+        const existingPubTypeFacet = activeFacets.find((f) => f.startsWith("publication_type:"));
+
+        let typeSlices = [];
+        if (existingPubTypeFacet) {
+            const explicitType = existingPubTypeFacet.split(":")[1] || "";
+            typeSlices = [{ aiselType: explicitType, count: totalExpected || REFER_EXPORT_LIMIT, extraFacets: [] }];
+        } else if (initialMeta) {
+            const pubTypeCounts = parseSolrFacetCounts(initialMeta.facetFields.publication_type);
+            if (pubTypeCounts.length > 0) {
+                typeSlices = pubTypeCounts.map((pt) => ({
+                    aiselType: pt.value,
+                    count: pt.count,
+                    extraFacets: [`publication_type:${pt.value}`]
+                }));
+            }
+        }
+
+        if (typeSlices.length === 0) {
+            typeSlices = [{ aiselType: "", count: totalExpected || REFER_EXPORT_LIMIT, extraFacets: [] }];
+        }
+
+        const masterMap = new Map();
+        const mergeBatch = (rawList, aiselType) => {
+            let added = 0;
+            for (const raw of rawList) {
+                if (aiselType && !raw._aiselType) {
+                    raw._aiselType = aiselType;
+                }
+                const key = getRawRecordDedupKey(raw);
+                if (!masterMap.has(key)) {
+                    masterMap.set(key, raw);
+                    added++;
+                } else if (aiselType && !masterMap.get(key)._aiselType) {
+                    masterMap.get(key)._aiselType = aiselType;
+                }
+            }
+            if (added > 0) {
+                onProgress?.(masterMap.size, Math.max(totalExpected, masterMap.size));
+            }
+            return added;
+        };
+
+        // 2. Fetch each AISeL `publication_type` slice completely (splitting >3,000 slices automatically)
+        await Promise.all(
+            typeSlices.map(async (slice) => {
+                const firstBatch = await fetchReferBatch(baseParams, slice.extraFacets, 0, userSignal);
+                mergeBatch(firstBatch, slice.aiselType);
+
+                if (slice.count <= REFER_EXPORT_LIMIT || firstBatch.length < REFER_EXPORT_LIMIT - 10) {
+                    return;
+                }
+
+                // Slice exceeds 3,000 records: probe whether `/refer` honors `start=3000`
+                const probeBatch = await fetchReferBatch(baseParams, slice.extraFacets, REFER_EXPORT_LIMIT, userSignal);
+                const probeAdded = mergeBatch(probeBatch, slice.aiselType);
+
+                if (probeAdded > 0) {
+                    // `/refer` supports `start` pagination directly
+                    const remainingOffsets = [];
+                    for (let offset = REFER_EXPORT_LIMIT * 2; offset < slice.count; offset += REFER_EXPORT_LIMIT) {
+                        remainingOffsets.push(offset);
+                    }
+                    await runPool(remainingOffsets, SLICE_CONCURRENCY, async (offset) => {
+                        const batch = await fetchReferBatch(baseParams, slice.extraFacets, offset, userSignal);
+                        mergeBatch(batch, slice.aiselType);
+                    });
+                } else {
+                    // `/refer` ignored `start=3000`: slice by `publication_year` facet counts to capture all records
+                    const sliceMeta = slice.extraFacets.length > 0
+                        ? await fetchSearchJsonMeta(baseParams, slice.extraFacets, 0, userSignal)
+                        : initialMeta;
+                    const yearBuckets = parseSolrFacetCounts(sliceMeta?.facetFields?.publication_year);
+
+                    await runPool(yearBuckets, SLICE_CONCURRENCY, async (yrEntry) => {
+                        const yrFacets = [...slice.extraFacets, `publication_year:${yrEntry.value}`];
+                        if (yrEntry.count <= REFER_EXPORT_LIMIT) {
+                            const yrBatch = await fetchReferBatch(baseParams, yrFacets, 0, userSignal);
+                            mergeBatch(yrBatch, slice.aiselType);
+                        } else {
+                            // Sub-slice an unusually large single year by `publication_facet`
+                            const yrMeta = await fetchSearchJsonMeta(baseParams, yrFacets, 0, userSignal);
+                            const venueBuckets = parseSolrFacetCounts(yrMeta.facetFields.publication_facet);
+                            for (const vb of venueBuckets) {
+                                const vBatch = await fetchReferBatch(
+                                    baseParams,
+                                    [...yrFacets, `publication_facet:${vb.value}`],
+                                    0,
+                                    userSignal
+                                );
+                                mergeBatch(vBatch, slice.aiselType);
+                            }
+                        }
+                    });
+                }
+            })
+        );
+
+        // Safety net: if any un-faceted items remained when totalExpected <= 3,000, merge base pass
+        if (totalExpected > 0 && totalExpected <= REFER_EXPORT_LIMIT && masterMap.size < totalExpected && typeSlices.length > 1) {
+            const fallbackBatch = await fetchReferBatch(baseParams, [], 0, userSignal);
+            mergeBatch(fallbackBatch, "");
+        }
+
+        const rawRecords = [...masterMap.values()];
+        const records = rawRecords.map((raw, idx) => classifyAndNormalizeRecord(raw, idx, pdfMap));
+        return { records, totalExpected: Math.max(totalExpected, records.length) };
+    }
+
     function harvestVisibleDomPdfLinks() {
         const pdfMap = new Map();
         for (const item of document.querySelectorAll("#results-list .result")) {
             const titleAnchor = item.querySelector(".title a[href]");
             const pdfAnchor = item.querySelector(".download.pdf a[href], a.pdf[href]");
             if (titleAnchor && pdfAnchor) {
-                const normItemUrl = normalizeAiselUrl(titleAnchor.href);
-                pdfMap.set(normItemUrl, normalizeAiselUrl(pdfAnchor.href));
+                pdfMap.set(normalizeAiselUrl(titleAnchor.href), normalizeAiselUrl(pdfAnchor.href));
             }
         }
         return pdfMap;
@@ -374,10 +695,6 @@
         return (str || "").replace(/\s+/g, " ").trim();
     }
 
-    /**
-     * Parses AISeL's EndNote Refer (`search_results-refer.txt`) payload into raw objects.
-     * Handles multi-line titles (`%T`), multi-paragraph abstracts (`%X`), and stray blank lines.
-     */
     function parseReferExport(referText) {
         if (!referText || !referText.trim()) return [];
 
@@ -396,7 +713,6 @@
             const tagMatch = rawLine.match(/^(%[A-Za-z0-9])\s?(.*)$/);
             if (tagMatch) {
                 const [, tag, val] = tagMatch;
-                // Start a new record when `%T` (or `%0` before `%T`) begins after a blank boundary
                 const startsNewRecord = !current || (sawBlankLine && (tag === "%T" || (tag === "%0" && current["%T"])));
                 if (startsNewRecord) {
                     if (current && (current["%T"] || current["%U"])) {
@@ -409,7 +725,6 @@
                 if (!current[tag]) current[tag] = [];
                 current[tag].push(val.trim());
             } else if (current && lastTag) {
-                // Continuation line (e.g. wrapped `%T` title or multi-line `%X` abstract)
                 const arr = current[lastTag];
                 const sep = (sawBlankLine && lastTag === "%X") ? "\n\n" : " ";
                 arr[arr.length - 1] = `${arr[arr.length - 1]}${sep}${rawLine.trim()}`;
@@ -424,9 +739,6 @@
         return rawRecords;
     }
 
-    /**
-     * Parses AISeL URL segments for slug, volume, issue, track/minitrack, and article number.
-     */
     function parseUrlMetadata(url) {
         const info = {
             slug: "",
@@ -454,7 +766,6 @@
                 info.articleNumber = volMatch[3];
             } else if (segs.length >= 2 && /^\d+$/.test(segs.at(-1))) {
                 info.articleNumber = segs.at(-1);
-                // Extract meaningful conference track/minitrack from intermediate path segments
                 const middle = segs.slice(1, -1).filter(
                     (s) => !/^(proceedings\d*|paper|papers|generalpresentations|presentations|treos?|treospds|rip|researchinprogress|erf|shortpapers|panels|keynotes|posters|roundtablepresentations|workshops?|pdw)$/i.test(s)
                 );
@@ -466,7 +777,7 @@
 
             info.citationKey = `aisel-${segs.join("-")}`.replace(/[^A-Za-z0-9_-]/g, "");
         } catch {
-            // Keep empty defaults
+            // Keep defaults
         }
         return info;
     }
@@ -480,10 +791,6 @@
             .trim();
     }
 
-    /**
-     * Parses AISeL `%8` date strings (e.g. "September  4, 2024", "12/2024", "2024")
-     * into RIS `DA` (`YYYY/MM/DD/`) and 4-digit `year`.
-     */
     function parseAiselDate(rawYear, rawDateStr, urlSlug) {
         let year = "";
         let month = "";
@@ -496,14 +803,12 @@
 
         const cleanDate = cleanWhitespace(rawDateStr);
         if (cleanDate) {
-            // Format: "September 4, 2024" or "May 28, 2024"
             const mdy = cleanDate.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/);
             if (mdy) {
                 month = MONTHS[mdy[1].toLowerCase()] || "";
                 day = mdy[2].padStart(2, "0");
                 if (!year) year = mdy[3];
             } else {
-                // Format: "MM/YYYY" or "YYYY/MM/DD"
                 const slashMy = cleanDate.match(/^(\d{1,2})\/(\d{4})$/);
                 const slashYmd = cleanDate.match(/^(\d{4})\/(\d{1,2})(?:\/(\d{1,2}))?$/);
                 if (slashMy) {
@@ -540,9 +845,21 @@
     }
 
     /**
-     * Classifies an AISeL record cleanly, fixing AISeL's broken `%0 Journal Article` tags
-     * and generic `%B` collection titles (such as bare "Research Papers" or "Panels").
+     * Infers AISeL's coarse Digital Commons container type (`Journal`, `Conference`, `Series`)
+     * whenever not already stamped directly from AISeL's `publication_type` Solr facet.
+     * In Digital Commons:
+     * - `ir_journal` uses `/volX/issY/Z` -> `Journal`
+     * - `ir_series` uses flat `/slug/Z` and emits `%0 Journal Article` in Refer -> `Series`
+     * - `ir_event` uses multi-track `/slug/track/.../Z` and omits `%0` -> `Conference`
      */
+    function inferAiselContainerType(rawType, isJournalSignal, urlInfo) {
+        if (isJournalSignal) return "Journal";
+        if (/^Journal Article$/i.test(rawType) || urlInfo.pathSegments.length === 2) {
+            return "Series";
+        }
+        return "Conference";
+    }
+
     function classifyAndNormalizeRecord(raw, index, domPdfMap) {
         const title = cleanWhitespace((raw["%T"] || []).join(" "));
         const authors = (raw["%A"] || []).map(cleanWhitespace).filter(Boolean);
@@ -565,14 +882,12 @@
         const dateInfo = parseAiselDate(rawYear, rawDate, slug);
         const pageInfo = parsePages(rawPages);
 
-        // Extract conference location if embedded in `%B`, e.g. "ICEB 2020 Proceedings (Hong Kong, SAR China)"
         let confLocation = "";
         const locMatch = rawPub.match(/\bProceedings\s*\(([^)]+)\)\s*$/i);
         if (locMatch && !/^HICSS-\d+$/i.test(locMatch[1].trim())) {
             confLocation = locMatch[1].trim();
         }
 
-        // Match known journal or conference series
         const journalMeta = (slug !== "jais_preprints") ? JOURNAL_BY_SLUG[slug] : null;
         let confSeries = null;
         for (const cs of CONFERENCE_SERIES) {
@@ -582,11 +897,9 @@
             }
         }
 
-        // Extract conference year from slug if needed (for fixing generic `%B` like "Research Papers" on `ecis2019_rp`)
         const slugYearMatch = slug.match(/(19\d{2}|20\d{2})/);
         const venueYear = slugYearMatch ? slugYearMatch[1] : dateInfo.year;
 
-        // Fix generic/ambiguous `%B` titles in AISeL
         let publicationTitle = rawPub;
         if (confSeries && /^(Research Papers|Research-in-Progress Papers|Panels|Short Papers|Posters)$/i.test(rawPub)) {
             publicationTitle = `${confSeries.code}${venueYear ? " " + venueYear : ""} ${rawPub}`;
@@ -598,7 +911,6 @@
             publicationTitle = `${confSeries.code}${venueYear ? " " + venueYear : ""} Proceedings`;
         }
 
-        // Extract volume/issue from `%B` or URL if missing in `%V`/`%N`
         let volume = rawVol || urlInfo.volume;
         let issue = rawIss || urlInfo.issue;
         if (!volume) {
@@ -610,7 +922,18 @@
             if (issNrMatch) issue = issNrMatch[1];
         }
 
-        // Deterministic classification hierarchy
+        const isJournalSignal = Boolean(
+            journalMeta ||
+            /\/vol\d+\/iss\d+\//i.test(url) ||
+            ((rawVol && rawIss) && !/\b(Proceedings|Conference|Workshop|Symposium|TREOs?|Sprouts)\b/i.test(publicationTitle)) ||
+            (/\b(Journal|Quarterly|Transactions on|Communications of the Association for Information Systems|Business & Information Systems Engineering|Information Technology for Development|Electronic Markets|Systèmes d'Information et Management|RELCASI)\b/i.test(publicationTitle) &&
+                !/\b(Preprints?|Forthcoming|Proceedings|Conference|Workshop)\b/i.test(publicationTitle))
+        );
+
+        const aiselType = AISEL_TYPE_MAP[raw._aiselType]
+            ? raw._aiselType
+            : inferAiselContainerType(rawType, isJournalSignal, urlInfo);
+
         let category = "other";
         let risType = "GEN";
         let subtype = "";
@@ -621,15 +944,6 @@
         let publisher = "Association for Information Systems";
         let language = "";
 
-        const isJournalSignal = Boolean(
-            journalMeta ||
-            /\/vol\d+\/iss\d+\//i.test(url) ||
-            ((rawVol && rawIss) && !/\b(Proceedings|Conference|Workshop|Symposium|TREOs?|Sprouts)\b/i.test(publicationTitle)) ||
-            (/\b(Journal|Quarterly|Transactions on|Communications of the Association for Information Systems|Business & Information Systems Engineering|Electronic Markets|Systèmes d'Information et Management)\b/i.test(publicationTitle) &&
-                !/\b(Preprints?|Forthcoming|Proceedings|Conference|Workshop)\b/i.test(publicationTitle))
-        );
-
-        // 1. Video & Session Recordings
         if (
             /sessionrecordings|videorecordings/i.test(fullPath) ||
             /\b(Select Recordings|Video Recordings?|Session Recordings?)\b/i.test(publicationTitle) ||
@@ -640,9 +954,7 @@
             subtype = "Video Recording";
             venueGroup = confSeries ? confSeries.code : publicationTitle;
             seriesTitle = confSeries ? confSeries.series : "";
-        }
-        // 2. Preprints, Working Papers & Institutional Directories/Reports
-        else if (
+        } else if (
             slug === "jais_preprints" ||
             /\b(Preprints?|Forthcoming)\b/i.test(publicationTitle)
         ) {
@@ -668,9 +980,7 @@
             risType = "RPRT";
             subtype = "Report / Directory";
             venueGroup = publicationTitle;
-        }
-        // 3. Books, Book Chapters & Cases
-        else if (
+        } else if (
             slug.includes("aisbooks") ||
             /\b(AIS Books|Book Series|Monograph|Textbook)\b/i.test(publicationTitle) ||
             /^(Book|Book Section|Book Chapter)$/i.test(rawType)
@@ -679,10 +989,7 @@
             risType = urlInfo.articleNumber ? "CHAP" : "BOOK";
             subtype = risType === "CHAP" ? "Book Chapter" : "Book";
             venueGroup = publicationTitle || "AIS Books";
-        }
-        // 4. TREOs, Posters, Roundtables & Exhibition Items
-        // Note: `GeneralPresentations` in AMCIS 2014-2015 is bepress's folder name for full papers, NOT TREOs!
-        else if (
+        } else if (
             /(?:^|\/|_)treos?(?:$|\/|_|\d)/i.test(fullPath) ||
             /\/(posters|roundtablepresentations|treospds)\//i.test(`/${fullPath}/`) ||
             /exhibition/i.test(slug) ||
@@ -694,9 +1001,7 @@
             venueGroup = confSeries ? `${confSeries.code} (TREO)` : publicationTitle;
             seriesTitle = confSeries ? confSeries.series : "";
             if (confSeries?.publisher) publisher = confSeries.publisher;
-        }
-        // 5. Panels, Keynotes, Editorials & Minitrack Introductions
-        else if (
+        } else if (
             /(?:_panels|\/panels\/|\/keynotes\/)/i.test(`/${fullPath}/`) ||
             /\bPanels\b/i.test(publicationTitle) ||
             /^(Introduction to the Minitrack|Minitrack Introduction|Panel\s*\d*\s*:|Panel Proposal:|Panel Description:|Keynote\s*:|Editorial\s*:|Editor's Comments|Senior Editors' Comments)/i.test(title)
@@ -725,9 +1030,7 @@
                 seriesTitle = confSeries.series;
                 publisher = confSeries.publisher;
             }
-        }
-        // 6. Journal Articles
-        else if (isJournalSignal) {
+        } else if (isJournalSignal) {
             category = "journal";
             risType = "JOUR";
             subtype = "Journal Article";
@@ -741,9 +1044,7 @@
             } else {
                 venueGroup = publicationTitle;
             }
-        }
-        // 7. Research-in-Progress & Short Papers
-        else if (
+        } else if (
             /(?:_rip$|_rip\/|\/rip\/|\/researchinprogress\/|\/erf\/|\/shortpapers\/)/i.test(`/${fullPath}/`) ||
             /\b(Research-in-Progress|Research in Progress|Emergent Research Forum|Short Papers?)\b/i.test(publicationTitle) ||
             /\b(Research-in-Progress|Research in Progress|Emergent Research Forum)\b/i.test(title)
@@ -754,9 +1055,7 @@
             venueGroup = confSeries ? confSeries.code : normalizeConferenceVenueGroup(publicationTitle);
             seriesTitle = confSeries ? confSeries.series : "";
             if (confSeries?.publisher) publisher = confSeries.publisher;
-        }
-        // 8. Workshops & SIG Symposia
-        else if (
+        } else if (
             confSeries?.isWorkshop ||
             /\/(workshops?|pdw|symposium)\//i.test(`/${fullPath}/`) ||
             /\b(Workshop|Symposium|Special Interest Group|Pre-ICIS|Pre-ECIS|SIG[A-Z]{2,})\b/i.test(publicationTitle)
@@ -767,9 +1066,7 @@
             venueGroup = confSeries ? confSeries.code : normalizeConferenceVenueGroup(publicationTitle);
             seriesTitle = confSeries ? confSeries.series : "";
             if (confSeries?.publisher) publisher = confSeries.publisher;
-        }
-        // 9. Conference Full Papers
-        else if (
+        } else if (
             confSeries ||
             /\b(Proceedings|Conference|Tagung|Conferência|Congress|Colloquium|HICSS|ICIS|ECIS|AMCIS|PACIS|ACIS|MCIS|UKAIS|MWAIS|SAIS|NEAIS|CAPSI|WHICEB|ICEB|BLED|SCIS|IRIS)\b/i.test(publicationTitle)
         ) {
@@ -791,6 +1088,7 @@
             publicationTitle,
             rawPublicationTitle: rawPub,
             rawReferType: rawType,
+            aiselType,
             category,
             risType,
             subtype,
@@ -798,6 +1096,7 @@
             seriesTitle,
             journalAbbr,
             year: dateInfo.year || "Unknown",
+            numericYear: /^\d{4}$/.test(dateInfo.year) ? Number(dateInfo.year) : 0,
             risDate: dateInfo.risDate,
             displayDate: cleanWhitespace(rawDate) || dateInfo.year || "",
             volume,
@@ -835,10 +1134,6 @@
     // 4. Optional Deep Metadata Enrichment (Same-Origin Article `<meta>` Fetch)
     // =========================================================================
 
-    /**
-     * Fetches an individual AISeL item HTML page (same-origin) to extract DOIs, author keywords,
-     * ISSNs/ISBNs, PDF links, exact page numbers, and author affiliations from `bepress_citation_*` tags.
-     */
     async function enrichRecordFromArticlePage(record, signal) {
         if (!record.url || record.enriched) return;
 
@@ -869,12 +1164,10 @@
                 .map((m) => m.getAttribute("content")?.trim() || "")
                 .filter(Boolean);
 
-        // DOI
         const rawDoi = getMeta("bepress_citation_doi");
         if (rawDoi) {
             record.doi = rawDoi.replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i, "").trim();
         } else {
-            // Fallback: check `#recommended_citation` or `.doi` element on page
             const recCite = doc.querySelector("#recommended_citation, #doi, .doi")?.textContent || "";
             const doiMatch = recCite.match(/\b(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)\b/);
             if (doiMatch) {
@@ -882,17 +1175,14 @@
             }
         }
 
-        // ISSN / ISBN
         const metaIssn = getMeta("bepress_citation_issn");
         if (metaIssn) record.issn = metaIssn;
         const metaIsbn = getMeta("bepress_citation_isbn");
         if (metaIsbn) record.isbn = metaIsbn;
 
-        // Direct PDF URL
         const metaPdf = getMeta("bepress_citation_pdf_url");
         if (metaPdf) record.pdfUrl = normalizeAiselUrl(metaPdf);
 
-        // Pages & Volume/Issue fallback
         const fp = getMeta("bepress_citation_firstpage");
         const lp = getMeta("bepress_citation_lastpage");
         if (fp && !record.startPage) record.startPage = fp;
@@ -902,13 +1192,11 @@
         if (mv && !record.volume) record.volume = mv;
         if (mi && !record.issue) record.issue = mi;
 
-        // Author institutions / affiliations
         const institutions = [...new Set(getAllMeta("bepress_citation_author_institution"))];
         if (institutions.length > 0) {
             record.affiliations = institutions;
         }
 
-        // Keywords (from `<meta name="keywords">` and `#keywords` / subject pills)
         const kwSet = new Set(record.keywords);
         const rawKw = getMeta("keywords");
         if (rawKw) {
@@ -925,7 +1213,6 @@
         }
         record.keywords = [...kwSet];
 
-        // Abstract fallback if Refer omitted `%X`
         if (!record.abstract) {
             const desc = getMeta("description");
             if (desc && !/^By\s+.+,\s+Published on\s+/i.test(desc)) {
@@ -947,29 +1234,16 @@
     async function enrichRecordsPool(records, userSignal, onProgress) {
         let completed = 0;
         const total = records.length;
-        let cursor = 0;
-
-        async function worker() {
-            while (cursor < total) {
-                if (userSignal?.aborted) throw new DOMException("Aborted", "AbortError");
-                const currentIdx = cursor++;
-                const rec = records[currentIdx];
-                try {
-                    await enrichRecordFromArticlePage(rec, userSignal);
-                } catch (err) {
-                    if (userSignal?.aborted) throw err;
-                    // Continue gracefully if an individual article page times out or 404s
-                }
-                completed++;
-                onProgress?.(completed, total);
+        await runPool(records, ENRICH_CONCURRENCY, async (rec) => {
+            if (userSignal?.aborted) throw new DOMException("Aborted", "AbortError");
+            try {
+                await enrichRecordFromArticlePage(rec, userSignal);
+            } catch (err) {
+                if (userSignal?.aborted) throw err;
             }
-        }
-
-        const workers = Array.from(
-            { length: Math.min(ENRICH_CONCURRENCY, total) },
-            () => worker()
-        );
-        await Promise.all(workers);
+            completed++;
+            onProgress?.(completed, total);
+        });
     }
 
     // =========================================================================
@@ -988,26 +1262,19 @@
                 if (s) lines.push(`${tag}  - ${s}`);
             };
 
-            // 1. Mandatory first tag: Reference Type
             lines.push(`TY  - ${rec.risType}`);
-
-            // 2. Stable Record ID
             pushTag("ID", rec.id);
-
-            // 3. Primary Title & Authors
             pushTag("TI", rec.title);
             for (const author of rec.authors) {
                 pushTag("AU", author);
             }
 
-            // 4. Container / Publication / Proceedings / Series Mapping for Zotero
             if (rec.risType === "JOUR") {
                 pushTag("T2", rec.publicationTitle);
                 pushTag("JF", rec.publicationTitle);
                 pushTag("JO", rec.publicationTitle);
                 if (rec.journalAbbr) pushTag("JA", rec.journalAbbr);
             } else if (rec.risType === "CONF") {
-                // In Zotero's RIS translator, T2 & C3 map to `proceedingsTitle` on `conferencePaper`
                 pushTag("T2", rec.publicationTitle);
                 pushTag("C3", rec.publicationTitle);
                 if (rec.seriesTitle) pushTag("T3", rec.seriesTitle);
@@ -1019,7 +1286,6 @@
                 if (rec.seriesTitle) pushTag("T3", rec.seriesTitle);
             }
 
-            // 5. Dates
             if (rec.year && /^\d{4}$/.test(rec.year)) {
                 pushTag("PY", rec.year);
             }
@@ -1027,18 +1293,15 @@
                 pushTag("DA", rec.risDate);
             }
 
-            // 6. Volume, Issue, Pages & Article/Paper Number
             pushTag("VL", rec.volume);
             pushTag("IS", rec.issue);
             if (rec.startPage) {
                 pushTag("SP", rec.startPage);
                 if (rec.endPage) pushTag("EP", rec.endPage);
             } else if (rec.articleNumber) {
-                // Standard RIS custom field for Article / Paper Number when page ranges are absent
                 pushTag("C7", rec.articleNumber);
             }
 
-            // 7. Identifiers, Publisher, Location & Subtype
             pushTag("DO", rec.doi);
             pushTag("SN", rec.issn || rec.isbn);
             pushTag("PB", rec.publisher);
@@ -1046,11 +1309,9 @@
             pushTag("M3", rec.subtype);
             pushTag("LA", rec.language);
 
-            // 8. URLs & Full-Text Links
             pushTag("UR", rec.url);
             pushTag("L1", rec.pdfUrl);
 
-            // 9. Abstract (use single CRLF between paragraphs so no blank line splits strict RIS parsers)
             if (rec.abstract) {
                 const normalizedAbs = rec.abstract
                     .replace(/\r\n|\r/g, "\n")
@@ -1063,7 +1324,6 @@
                 }
             }
 
-            // 10. Keywords (author keywords + track + subtype tags for Zotero organization)
             const kwList = new Set(rec.keywords);
             if (rec.track) kwList.add(rec.track);
             if (rec.category === "rip") kwList.add("Research-in-Progress");
@@ -1073,25 +1333,22 @@
                 pushTag("KW", kw);
             }
 
-            // 11. Author Affiliations
             for (const aff of rec.affiliations) {
                 pushTag("AD", aff);
             }
 
-            // 12. Archive / Database Provenance & Access Date
             pushTag("DB", "AIS Electronic Library (AISeL)");
             pushTag("DP", "Association for Information Systems");
             pushTag("Y2", accessDate);
 
-            // 13. Consolidated single note for AISeL track / paper number metadata (avoids multiple child notes in Zotero)
             const noteParts = [];
+            if (rec.aiselType) noteParts.push(`AISeL Type: ${rec.aiselType}`);
             if (rec.track) noteParts.push(`Track: ${rec.track}`);
             if (rec.articleNumber && !rec.startPage) noteParts.push(`Paper/Article No.: ${rec.articleNumber}`);
             if (noteParts.length > 0) {
                 pushTag("N1", noteParts.join(" | "));
             }
 
-            // 14. Mandatory End-of-Record tag
             lines.push("ER  - ");
             outBlocks.push(lines.join("\r\n"));
         }
@@ -1100,8 +1357,8 @@
     }
 
     function buildExportFilename() {
-        const params = new URL(window.location.href).searchParams;
-        const rawQ = params.get("q") || document.querySelector('input[name="q"]')?.value || "search";
+        const cleanParams = extractCleanSearchParams();
+        const rawQ = cleanParams.get("q") || "search";
         const slugQ = rawQ
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, "-")
@@ -1130,7 +1387,7 @@
     // =========================================================================
 
     function injectStyles() {
-        if (document.getElementById("aisel2ris-styles")) return;
+        if (!document.head || document.getElementById("aisel2ris-styles")) return;
         const style = document.createElement("style");
         style.id = "aisel2ris-styles";
         style.textContent = `
@@ -1154,15 +1411,15 @@
                 flex-shrink: 0;
             }
 
-            /* Toolbar button integrated into AISeL's #results-sub-header */
+            /* Toolbar buttons integrated into AISeL's #results-sub-header */
             button.aisel2ris-toolbar-btn {
-                flex: 1 1 auto;
+                flex: 0 1 auto;
                 display: inline-flex !important;
                 align-items: center;
                 justify-content: center;
                 gap: 6px;
                 margin: 0 !important;
-                padding: 0.75em 12px !important;
+                padding: 0.75em 10px !important;
                 line-height: 1.2em !important;
                 border: none !important;
                 border-left: 1px solid #bbb !important;
@@ -1177,8 +1434,13 @@
                 box-shadow: none !important;
                 transition: background-color 0.15s ease;
             }
-            button.aisel2ris-toolbar-btn:hover:not(:disabled) {
+            button.aisel2ris-toolbar-btn.aisel2ris-direct-variant {
                 background: #2b3d4f !important;
+                color: #fde68a !important;
+                border-left: 1px solid rgba(255, 255, 255, 0.2) !important;
+            }
+            button.aisel2ris-toolbar-btn:hover:not(:disabled) {
+                background: #0b5cab !important;
                 color: #ffffff !important;
             }
             button.aisel2ris-toolbar-btn:focus-visible {
@@ -1191,20 +1453,29 @@
                 color: #fde68a !important;
             }
             button.aisel2ris-toolbar-btn svg {
-                width: 16px;
-                height: 16px;
+                width: 15px;
+                height: 15px;
                 flex-shrink: 0;
             }
 
-            /* Standalone button next to AISeL search submit buttons */
+            /* Inline button group next to AISeL search submit buttons */
+            .aisel2ris-inline-group {
+                display: inline-flex;
+                align-items: stretch;
+                vertical-align: middle;
+                margin: 0 5px 0 6px;
+                border-radius: 4px;
+                overflow: hidden;
+                box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+            }
             button.aisel2ris-inline-btn {
                 display: inline-flex;
                 align-items: center;
-                gap: 6px;
-                margin: 0 5px 0 6px;
-                padding: 4px 10px;
-                border-radius: 3px;
-                border: 1px solid #1e2a36;
+                gap: 5px;
+                margin: 0 !important;
+                padding: 4px 9px;
+                border-radius: 0 !important;
+                border: none;
                 background: #1e2a36;
                 color: #f8fafc !important;
                 font-family: Arial, Helvetica, sans-serif;
@@ -1212,16 +1483,21 @@
                 font-weight: 700;
                 line-height: 1.4;
                 cursor: pointer;
-                vertical-align: middle;
-                box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
                 transition: background-color 0.15s ease;
             }
-            button.aisel2ris-inline-btn:hover:not(:disabled) {
+            button.aisel2ris-inline-btn.aisel2ris-direct-variant {
                 background: #2b3d4f;
+                color: #fde68a !important;
+                border-left: 1px solid rgba(255, 255, 255, 0.22);
+                padding: 4px 8px;
+            }
+            button.aisel2ris-inline-btn:hover:not(:disabled) {
+                background: #0b5cab;
+                color: #ffffff !important;
             }
             button.aisel2ris-inline-btn:focus-visible {
-                outline: 3px solid #005fcc;
-                outline-offset: 2px;
+                outline: 2px solid #005fcc;
+                outline-offset: -2px;
             }
             button.aisel2ris-inline-btn:disabled {
                 cursor: wait;
@@ -1229,8 +1505,8 @@
                 color: #fde68a !important;
             }
             button.aisel2ris-inline-btn svg {
-                width: 15px;
-                height: 15px;
+                width: 14px;
+                height: 14px;
             }
 
             /* Native Modal <dialog> — scoped to [open] so closed dialog stays hidden */
@@ -1242,8 +1518,8 @@
                 color: var(--aisel2ris-text);
                 color-scheme: light;
                 accent-color: var(--aisel2ris-accent);
-                width: min(1080px, 94vw);
-                height: min(820px, 90vh);
+                width: min(1140px, 95vw);
+                height: min(840px, 91vh);
                 max-width: 96vw;
                 max-height: 92vh;
                 box-shadow: 0 24px 48px rgba(15, 23, 42, 0.28);
@@ -1333,7 +1609,7 @@
                 align-items: center;
                 justify-content: space-between;
                 gap: 12px;
-                padding: 14px 20px;
+                padding: 13px 20px;
                 background: var(--aisel2ris-navy);
                 color: #f8fafc;
                 border-bottom: 2px solid var(--aisel2ris-gold);
@@ -1353,7 +1629,7 @@
             .aisel2ris-brand h1 {
                 margin: 0;
                 padding: 0;
-                font-size: 17px;
+                font-size: 16.5px;
                 font-weight: 700;
                 color: #ffffff;
                 line-height: 1.2;
@@ -1363,6 +1639,31 @@
                 margin: 2px 0 0;
                 font-size: 12px;
                 color: #cbd5e1;
+            }
+            .aisel2ris-header-actions {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                flex-shrink: 0;
+            }
+            a.aisel2ris-repo-link {
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                padding: 6px 11px;
+                border-radius: 6px;
+                border: 1px solid rgba(194, 166, 107, 0.55);
+                background: rgba(255, 255, 255, 0.08);
+                color: #f8fafc !important;
+                font-size: 12px;
+                font-weight: 600;
+                text-decoration: none !important;
+                transition: background-color 0.15s ease, border-color 0.15s ease;
+            }
+            a.aisel2ris-repo-link:hover {
+                background: rgba(255, 255, 255, 0.18);
+                border-color: var(--aisel2ris-gold);
+                color: #ffffff !important;
             }
             .aisel2ris-close-btn {
                 margin: 0;
@@ -1380,32 +1681,22 @@
                 background: rgba(255, 255, 255, 0.18);
             }
 
-            /* Cap Warning Banner */
-            .aisel2ris-cap-banner {
-                padding: 8px 20px;
-                background: #fffbeb;
-                border-bottom: 1px solid #fde68a;
-                color: #92400e;
-                font-size: 12px;
-                flex-shrink: 0;
-            }
-
             /* Two-Column Workspace */
             .aisel2ris-body {
                 display: grid;
-                grid-template-columns: 330px 1fr;
+                grid-template-columns: 345px 1fr;
                 flex: 1 1 auto;
                 min-height: 0;
                 overflow: hidden;
             }
-            @media (max-width: 820px) {
+            @media (max-width: 860px) {
                 .aisel2ris-body {
                     grid-template-columns: 1fr;
-                    grid-template-rows: 240px 1fr;
+                    grid-template-rows: 250px 1fr;
                 }
             }
 
-            /* Left Sidebar: Presets + Category / Venue / Year Selection */
+            /* Left Sidebar */
             .aisel2ris-sidebar {
                 display: flex;
                 flex-direction: column;
@@ -1415,13 +1706,13 @@
                 overflow: hidden;
             }
             .aisel2ris-presets {
-                padding: 12px 14px 10px;
+                padding: 10px 12px;
                 border-bottom: 1px solid var(--aisel2ris-border);
                 flex-shrink: 0;
             }
             .aisel2ris-presets-label {
                 display: block;
-                font-size: 11px;
+                font-size: 10.5px;
                 font-weight: 700;
                 text-transform: uppercase;
                 letter-spacing: 0.5px;
@@ -1460,21 +1751,34 @@
             .aisel2ris-tab {
                 flex: 1;
                 margin: 0;
-                padding: 8px 6px;
+                padding: 8px 4px;
                 border: none;
                 border-bottom: 2px solid transparent;
                 border-radius: 0;
                 background: transparent;
                 color: var(--aisel2ris-muted) !important;
-                font-size: 12px;
+                font-size: 11.5px;
                 font-weight: 600;
                 cursor: pointer;
                 box-shadow: none;
+                white-space: nowrap;
             }
             .aisel2ris-tab[aria-selected="true"] {
                 background: #ffffff;
                 color: var(--aisel2ris-accent) !important;
                 border-bottom-color: var(--aisel2ris-accent);
+            }
+
+            .aisel2ris-tab-hint {
+                margin: 8px 10px 2px;
+                padding: 7px 9px;
+                border-radius: 6px;
+                background: #eff6ff;
+                border: 1px solid #bfdbfe;
+                color: #1e3a8a;
+                font-size: 11.5px;
+                line-height: 1.4;
+                flex-shrink: 0;
             }
 
             .aisel2ris-facet-list {
@@ -1560,7 +1864,7 @@
                 color: #0f172a !important;
             }
 
-            /* Right Pane: Search Filter & Individual Articles */
+            /* Right Pane: Search, Sort & Individual Articles */
             .aisel2ris-main {
                 display: flex;
                 flex-direction: column;
@@ -1579,18 +1883,29 @@
                 flex-shrink: 0;
             }
             .aisel2ris-search-input {
-                flex: 1 1 220px;
+                flex: 1 1 200px;
                 padding: 6px 10px;
                 border: 1px solid #cbd5e1;
                 border-radius: 6px;
-                font-size: 13px;
+                font-size: 12.5px;
                 color: var(--aisel2ris-text);
                 background: #f8fafc;
             }
-            .aisel2ris-search-input:focus {
+            .aisel2ris-search-input:focus,
+            .aisel2ris-sort-select:focus {
                 outline: 2px solid var(--aisel2ris-accent);
                 outline-offset: -1px;
                 background: #ffffff;
+            }
+            .aisel2ris-sort-select {
+                padding: 6px 8px;
+                border: 1px solid #cbd5e1;
+                border-radius: 6px;
+                font-size: 12px;
+                font-weight: 600;
+                color: var(--aisel2ris-text);
+                background: #f8fafc;
+                cursor: pointer;
             }
             .aisel2ris-filter-status {
                 display: flex;
@@ -1656,6 +1971,17 @@
                 border-radius: 999px;
                 border: 1px solid transparent;
             }
+            .aisel2ris-aisel-pill {
+                display: inline-flex;
+                align-items: center;
+                font-size: 10.5px;
+                font-weight: 600;
+                padding: 1px 6px;
+                border-radius: 4px;
+                background: #f1f5f9;
+                color: #475569;
+                border: 1px solid #cbd5e1;
+            }
             .aisel2ris-article-venue {
                 font-size: 11.5px;
                 color: var(--aisel2ris-muted);
@@ -1720,7 +2046,7 @@
                 align-items: center;
                 justify-content: space-between;
                 gap: 12px;
-                padding: 12px 20px;
+                padding: 11px 20px;
                 background: #f8fafc;
                 border-top: 1px solid var(--aisel2ris-border);
                 flex-shrink: 0;
@@ -1732,10 +2058,22 @@
                 min-width: 240px;
             }
             .aisel2ris-selection-summary {
+                display: flex;
+                align-items: center;
+                gap: 10px;
                 font-size: 13px;
                 font-weight: 700;
                 color: var(--aisel2ris-text);
                 font-variant-numeric: tabular-nums;
+            }
+            .aisel2ris-footer-repo {
+                font-size: 11.5px;
+                font-weight: 600;
+                color: var(--aisel2ris-accent) !important;
+                text-decoration: none;
+            }
+            .aisel2ris-footer-repo:hover {
+                text-decoration: underline;
             }
             .aisel2ris-enrich-toggle {
                 display: inline-flex;
@@ -1754,20 +2092,22 @@
             }
             .aisel2ris-footer-actions {
                 display: flex;
+                flex-wrap: wrap;
                 align-items: center;
                 gap: 8px;
             }
             .aisel2ris-secondary-btn {
                 margin: 0;
-                padding: 8px 14px;
+                padding: 8px 13px;
                 border-radius: 7px;
                 border: 1px solid #cbd5e1;
                 background: #ffffff;
                 color: #334155 !important;
-                font-size: 13px;
+                font-size: 12.5px;
                 font-weight: 600;
                 cursor: pointer;
                 box-shadow: none;
+                font-variant-numeric: tabular-nums;
             }
             .aisel2ris-secondary-btn:hover:not(:disabled) {
                 background: #f1f5f9;
@@ -1819,7 +2159,7 @@
                 font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
                 font-size: 13px;
                 font-weight: 500;
-                max-width: 380px;
+                max-width: 400px;
             }
             .aisel2ris-toast[data-kind="error"] {
                 border-left-color: #ef4444;
@@ -1832,33 +2172,46 @@
     // 7. Page Button Mounting & "Exporting..." Busy State
     // =========================================================================
 
-    let isFetchingRefer = false;
-    let activeDownloadAbort = null;
+    let isBusyExporting = false;
+    let activeOperationAbort = null;
 
     function parseSvgMarkup(svgStr) {
         const doc = new DOMParser().parseFromString(svgStr, "image/svg+xml");
         return document.importNode(doc.documentElement, true);
     }
 
-    function setButtonExportingState(btn, exporting, labelOverride) {
+    function setButtonState(btn, exporting, busyText) {
         if (!btn) return;
+        const isDirectBtn = btn.dataset.mode === "direct";
         btn.disabled = exporting;
         btn.setAttribute("aria-busy", exporting ? "true" : "false");
         if (exporting) {
-            btn.replaceChildren(parseSvgMarkup(SPINNER_SVG), document.createTextNode(labelOverride || "Exporting..."));
+            btn.replaceChildren(
+                parseSvgMarkup(SPINNER_SVG),
+                document.createTextNode(busyText || "Exporting...")
+            );
+        } else if (isDirectBtn) {
+            btn.replaceChildren(
+                parseSvgMarkup(DOWNLOAD_ICON_SVG),
+                document.createTextNode("Direct RIS")
+            );
         } else {
-            btn.replaceChildren(parseSvgMarkup(LOGO_SVG), document.createTextNode("Export RIS"));
+            btn.replaceChildren(
+                parseSvgMarkup(LOGO_SVG),
+                document.createTextNode("Export RIS")
+            );
         }
     }
 
-    function setAllPageButtonsExporting(exporting) {
-        isFetchingRefer = exporting;
+    function setAllPageButtonsExporting(exporting, busyText) {
+        isBusyExporting = exporting;
         for (const btn of document.querySelectorAll(".aisel2ris-trigger-btn")) {
-            setButtonExportingState(btn, exporting);
+            setButtonState(btn, exporting, busyText);
         }
     }
 
     function showToast(message, kind = "info") {
+        if (!document.body) return;
         let toast = document.getElementById("aisel2ris-toast");
         if (!toast) {
             toast = document.createElement("div");
@@ -1871,60 +2224,88 @@
         toast.dataset.kind = kind;
         toast.textContent = message;
         clearTimeout(toast._hideTimer);
-        toast._hideTimer = setTimeout(() => toast.remove(), 5000);
+        toast._hideTimer = setTimeout(() => toast.remove(), 5500);
     }
 
     function mountSearchButtons() {
+        if (!document.body) return;
         injectStyles();
 
-        // 1. Primary placement: inside `#results-sub-header` toolbar (next to "Save this search")
+        // 1. Primary placement: inside `#results-sub-header` toolbar
         const subHeader = document.querySelector("#results-sub-header");
         if (subHeader && !subHeader.querySelector("#aisel2ris-toolbar-btn")) {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.id = "aisel2ris-toolbar-btn";
-            btn.className = "aisel2ris-toolbar-btn aisel2ris-trigger-btn";
-            btn.title = "Classify and export search results to Zotero-ready RIS (AISeL2RIS)";
-            setButtonExportingState(btn, isFetchingRefer);
-            btn.addEventListener("click", handleOpenExportFlow);
+            const modalBtn = document.createElement("button");
+            modalBtn.type = "button";
+            modalBtn.id = "aisel2ris-toolbar-btn";
+            modalBtn.dataset.mode = "modal";
+            modalBtn.className = "aisel2ris-toolbar-btn aisel2ris-trigger-btn";
+            modalBtn.title = "Load all search results to filter, sort by AISeL / AISeL2RIS categories, and export to RIS";
+            setButtonState(modalBtn, isBusyExporting);
+            modalBtn.addEventListener("click", () => handleExportEntry(false));
+
+            const directBtn = document.createElement("button");
+            directBtn.type = "button";
+            directBtn.id = "aisel2ris-toolbar-direct-btn";
+            directBtn.dataset.mode = "direct";
+            directBtn.className = "aisel2ris-toolbar-btn aisel2ris-direct-variant aisel2ris-trigger-btn";
+            directBtn.title = "Directly download ALL matching search results (not just this page) as a Zotero-ready .ris file";
+            setButtonState(directBtn, isBusyExporting);
+            directBtn.addEventListener("click", () => handleExportEntry(true));
 
             const saveForm = subHeader.querySelector("form#save_search");
             if (saveForm) {
-                saveForm.appendChild(btn);
+                saveForm.append(modalBtn, directBtn);
             } else {
-                btn.style.float = "right";
-                subHeader.appendChild(btn);
+                const wrapper = document.createElement("span");
+                wrapper.style.cssText = "float: right; display: inline-flex;";
+                wrapper.append(modalBtn, directBtn);
+                subHeader.appendChild(wrapper);
             }
         }
 
         // 2. Secondary placement: next to `#do-search` / `#do-search-advanced` submit button
         for (const submitBtn of document.querySelectorAll("#do-search, #do-search-advanced")) {
             const parent = submitBtn.parentElement;
-            if (!parent || parent.querySelector(".aisel2ris-inline-btn")) continue;
-            const inlineBtn = document.createElement("button");
-            inlineBtn.type = "button";
-            inlineBtn.className = "aisel2ris-inline-btn aisel2ris-trigger-btn";
-            inlineBtn.title = "Export search results to RIS format (AISeL2RIS)";
-            setButtonExportingState(inlineBtn, isFetchingRefer);
-            inlineBtn.addEventListener("click", handleOpenExportFlow);
-            submitBtn.insertAdjacentElement("afterend", inlineBtn);
+            if (!parent || parent.querySelector(".aisel2ris-inline-group")) continue;
+
+            const group = document.createElement("span");
+            group.className = "aisel2ris-inline-group";
+
+            const modalBtn = document.createElement("button");
+            modalBtn.type = "button";
+            modalBtn.dataset.mode = "modal";
+            modalBtn.className = "aisel2ris-inline-btn aisel2ris-trigger-btn";
+            modalBtn.title = "Open AISeL2RIS selection & category sorting dialog for all search results";
+            setButtonState(modalBtn, isBusyExporting);
+            modalBtn.addEventListener("click", () => handleExportEntry(false));
+
+            const directBtn = document.createElement("button");
+            directBtn.type = "button";
+            directBtn.dataset.mode = "direct";
+            directBtn.className = "aisel2ris-inline-btn aisel2ris-direct-variant aisel2ris-trigger-btn";
+            directBtn.title = "Directly download ALL search results as a .ris file";
+            setButtonState(directBtn, isBusyExporting);
+            directBtn.addEventListener("click", () => handleExportEntry(true));
+
+            group.append(modalBtn, directBtn);
+            submitBtn.insertAdjacentElement("afterend", group);
         }
     }
 
     // =========================================================================
-    // 8. Selection & Export Modal (<dialog>) Controller
+    // 8. Selection, Sorting & Export Modal (<dialog>) Controller
     // =========================================================================
 
     const state = {
         allRecords: [],
         selectedIds: new Set(),
-        sidebarTab: "categories", // "categories" | "venues" | "years"
-        activeFilter: null,       // { type: "category" | "venue" | "year", value: string } | null
+        sidebarTab: "categories", // "categories" | "aiselTypes" | "venues" | "years"
+        activeFilter: null,       // { type: "category" | "aiselType" | "venue" | "year", value: string } | null
+        sortBy: "relevance",      // "relevance" | "aiselType" | "category" | "yearDesc" | "yearAsc" | "venueAsc" | "titleAsc"
         searchQuery: "",
         filteredRecords: [],
         renderedCount: 0,
-        deepEnrich: false,
-        totalOnPage: null
+        deepEnrich: false
     };
 
     let dialogEl = null;
@@ -1938,7 +2319,7 @@
         dialogEl.setAttribute("closedby", "any");
         dialogEl.setAttribute("aria-labelledby", "aisel2ris-dialog-title");
 
-        // Header
+        // Header (includes Logo, Title, Subtitle, GitHub Repository Link, Close Button)
         const header = document.createElement("div");
         header.className = "aisel2ris-header";
 
@@ -1954,19 +2335,26 @@
         titleWrap.append(h1, subtitle);
         brand.append(parseSvgMarkup(LOGO_SVG), titleWrap);
 
+        const headerActions = document.createElement("div");
+        headerActions.className = "aisel2ris-header-actions";
+
+        const repoLink = document.createElement("a");
+        repoLink.href = REPO_URL;
+        repoLink.target = "_blank";
+        repoLink.rel = "noopener noreferrer";
+        repoLink.className = "aisel2ris-repo-link";
+        repoLink.title = "Open AISeL2RIS GitHub Repository";
+        repoLink.append(parseSvgMarkup(GITHUB_ICON_SVG), document.createTextNode("GitHub Repo"));
+
         const closeBtn = document.createElement("button");
         closeBtn.type = "button";
         closeBtn.className = "aisel2ris-close-btn";
         closeBtn.setAttribute("aria-label", "Close AISeL2RIS dialog");
         closeBtn.textContent = "✕";
         closeBtn.addEventListener("click", () => dialogEl.close());
-        header.append(brand, closeBtn);
 
-        // Optional 3,000-cap warning banner
-        const capBanner = document.createElement("div");
-        capBanner.className = "aisel2ris-cap-banner";
-        capBanner.id = "aisel2ris-cap-banner";
-        capBanner.hidden = true;
+        headerActions.append(repoLink, closeBtn);
+        header.append(brand, headerActions);
 
         // Body
         const body = document.createElement("div");
@@ -1987,9 +2375,10 @@
         const presets = [
             { label: "All", action: () => applyPreset("all") },
             { label: "None", action: () => applyPreset("none") },
-            { label: "Core Literature", title: "Select Journals, Conference Papers, RIP & Workshops (exclude TREOs, Panels/Intros, Videos & Reports)", action: () => applyPreset("core") },
-            { label: "Journals Only", action: () => applyPreset("journal") },
-            { label: "Conferences Only", action: () => applyPreset("conference") }
+            { label: "Core Literature", title: "Journals + Conference Papers + RIP + Workshops (excludes TREOs, Panels/Intros, Videos & Reports)", action: () => applyPreset("core") },
+            { label: "AISeL: Journal", title: "Select items in AISeL's coarse 'Journal' category", action: () => applyPreset("aisel:Journal") },
+            { label: "AISeL: Conference", title: "Select items in AISeL's coarse 'Conference' category", action: () => applyPreset("aisel:Conference") },
+            { label: "AISeL: Series", title: "Select items in AISeL's coarse 'Series' category", action: () => applyPreset("aisel:Series") }
         ];
         for (const p of presets) {
             const b = document.createElement("button");
@@ -2006,7 +2395,8 @@
         tabsRow.className = "aisel2ris-tabs";
         tabsRow.setAttribute("role", "tablist");
         for (const t of [
-            { id: "categories", label: "Categories" },
+            { id: "categories", label: "AISeL2RIS" },
+            { id: "aiselTypes", label: "AISeL Types" },
             { id: "venues", label: "Venues" },
             { id: "years", label: "Years" }
         ]) {
@@ -2027,10 +2417,15 @@
             tabsRow.appendChild(tabBtn);
         }
 
+        const tabHint = document.createElement("div");
+        tabHint.className = "aisel2ris-tab-hint";
+        tabHint.id = "aisel2ris-tab-hint";
+        tabHint.hidden = true;
+
         const facetList = document.createElement("div");
         facetList.className = "aisel2ris-facet-list";
         facetList.id = "aisel2ris-facet-list";
-        sidebar.append(presetsBox, tabsRow, facetList);
+        sidebar.append(presetsBox, tabsRow, tabHint, facetList);
 
         // Main Pane
         const main = document.createElement("div");
@@ -2043,11 +2438,34 @@
         searchInput.type = "search";
         searchInput.id = "aisel2ris-search-input";
         searchInput.className = "aisel2ris-search-input";
-        searchInput.placeholder = "Filter articles by title, author, publication, year, or abstract...";
+        searchInput.placeholder = "Filter by title, author, venue, year, or abstract...";
         searchInput.setAttribute("aria-label", "Filter loaded articles");
         searchInput.autofocus = true;
         searchInput.addEventListener("input", () => {
             state.searchQuery = searchInput.value;
+            recomputeFilteredAndRenderArticles();
+        });
+
+        const sortSelect = document.createElement("select");
+        sortSelect.id = "aisel2ris-sort-select";
+        sortSelect.className = "aisel2ris-sort-select";
+        sortSelect.setAttribute("aria-label", "Sort articles");
+        for (const opt of [
+            { value: "relevance", label: "Sort: Relevance (AISeL)" },
+            { value: "aiselType", label: "Sort: AISeL Type (Journal / Conf / Series)" },
+            { value: "category", label: "Sort: AISeL2RIS Category" },
+            { value: "yearDesc", label: "Sort: Year (Newest first)" },
+            { value: "yearAsc", label: "Sort: Year (Oldest first)" },
+            { value: "venueAsc", label: "Sort: Venue / Publication (A–Z)" },
+            { value: "titleAsc", label: "Sort: Title (A–Z)" }
+        ]) {
+            const o = document.createElement("option");
+            o.value = opt.value;
+            o.textContent = opt.label;
+            sortSelect.appendChild(o);
+        }
+        sortSelect.addEventListener("change", () => {
+            state.sortBy = sortSelect.value;
             recomputeFilteredAndRenderArticles();
         });
 
@@ -2069,7 +2487,7 @@
             refreshAllViewsAfterSelectionChange();
         });
 
-        filterBar.append(searchInput, selectVisibleBtn, deselectVisibleBtn);
+        filterBar.append(searchInput, sortSelect, selectVisibleBtn, deselectVisibleBtn);
 
         const filterStatus = document.createElement("div");
         filterStatus.className = "aisel2ris-filter-status";
@@ -2089,9 +2507,17 @@
         const footerLeft = document.createElement("div");
         footerLeft.className = "aisel2ris-footer-left";
 
-        const selSummary = document.createElement("div");
-        selSummary.className = "aisel2ris-selection-summary";
-        selSummary.id = "aisel2ris-selection-summary";
+        const selSummaryRow = document.createElement("div");
+        selSummaryRow.className = "aisel2ris-selection-summary";
+        const selSummaryText = document.createElement("span");
+        selSummaryText.id = "aisel2ris-selection-summary";
+        const footerRepoLink = document.createElement("a");
+        footerRepoLink.href = REPO_URL;
+        footerRepoLink.target = "_blank";
+        footerRepoLink.rel = "noopener noreferrer";
+        footerRepoLink.className = "aisel2ris-footer-repo";
+        footerRepoLink.textContent = `AISeL2RIS v${SCRIPT_VERSION} · GitHub ↗`;
+        selSummaryRow.append(selSummaryText, footerRepoLink);
 
         const enrichLabel = document.createElement("label");
         enrichLabel.className = "aisel2ris-enrich-toggle aisel2ris-check-label";
@@ -2107,7 +2533,7 @@
         enrichText.className = "aisel2ris-check-text";
         enrichText.textContent = "Fetch full article metadata (DOIs, Keywords, ISSNs, PDF URLs & Affiliations)";
         enrichLabel.append(enrichCheck, enrichText);
-        footerLeft.append(selSummary, enrichLabel);
+        footerLeft.append(selSummaryRow, enrichLabel);
 
         const footerActions = document.createElement("div");
         footerActions.className = "aisel2ris-footer-actions";
@@ -2118,23 +2544,33 @@
         cancelBtn.id = "aisel2ris-cancel-btn";
         cancelBtn.textContent = "Close";
         cancelBtn.addEventListener("click", () => {
-            if (activeDownloadAbort) {
-                activeDownloadAbort.abort();
+            if (activeOperationAbort) {
+                activeOperationAbort.abort();
             } else {
                 dialogEl.close();
             }
         });
 
+        const downloadAllBtn = document.createElement("button");
+        downloadAllBtn.type = "button";
+        downloadAllBtn.className = "aisel2ris-secondary-btn";
+        downloadAllBtn.id = "aisel2ris-download-all-btn";
+        downloadAllBtn.title = "Export all search results regardless of current selection";
+        downloadAllBtn.addEventListener("click", () => executeRisDownload(state.allRecords));
+
         const downloadBtn = document.createElement("button");
         downloadBtn.type = "button";
         downloadBtn.className = "aisel2ris-primary-btn";
         downloadBtn.id = "aisel2ris-download-btn";
-        downloadBtn.addEventListener("click", handleDownloadSelectedRis);
+        downloadBtn.addEventListener("click", () => {
+            const selected = state.allRecords.filter((r) => state.selectedIds.has(r.id));
+            executeRisDownload(selected);
+        });
 
-        footerActions.append(cancelBtn, downloadBtn);
+        footerActions.append(cancelBtn, downloadAllBtn, downloadBtn);
         footer.append(footerLeft, footerActions);
 
-        dialogEl.append(header, capBanner, body, footer);
+        dialogEl.append(header, body, footer);
         document.body.appendChild(dialogEl);
 
         // Fallback for browsers without declarative `<dialog closedby="any">` support (e.g. Safari)
@@ -2148,7 +2584,7 @@
                 pressedOutside = ev.target === dialogEl && isOutsideDialog(ev, dialogEl);
             });
             dialogEl.addEventListener("pointerup", (ev) => {
-                if (pressedOutside && ev.target === dialogEl && isOutsideDialog(ev, dialogEl) && !activeDownloadAbort) {
+                if (pressedOutside && ev.target === dialogEl && isOutsideDialog(ev, dialogEl) && !activeOperationAbort) {
                     dialogEl.close();
                 }
                 pressedOutside = false;
@@ -2157,8 +2593,8 @@
 
         dialogEl.addEventListener("close", () => {
             dialogEl.returnValue = "";
-            if (activeDownloadAbort) {
-                activeDownloadAbort.abort();
+            if (activeOperationAbort) {
+                activeOperationAbort.abort();
             }
         });
 
@@ -2184,10 +2620,11 @@
                 state.selectedIds.add(rec.id);
             } else if (presetName === "core" && CATEGORY_MAP[rec.category]?.core) {
                 state.selectedIds.add(rec.id);
-            } else if (presetName === "journal" && rec.category === "journal") {
-                state.selectedIds.add(rec.id);
-            } else if (presetName === "conference" && (rec.category === "conference" || rec.category === "rip" || rec.category === "workshop")) {
-                state.selectedIds.add(rec.id);
+            } else if (presetName.startsWith("aisel:")) {
+                const targetType = presetName.slice("aisel:".length);
+                if (rec.aiselType === targetType) {
+                    state.selectedIds.add(rec.id);
+                }
             }
         }
         refreshAllViewsAfterSelectionChange();
@@ -2195,7 +2632,17 @@
 
     function renderSidebarList() {
         const listEl = document.getElementById("aisel2ris-facet-list");
+        const hintEl = document.getElementById("aisel2ris-tab-hint");
         if (!listEl) return;
+
+        if (hintEl) {
+            if (state.sidebarTab === "aiselTypes") {
+                hintEl.hidden = false;
+                hintEl.textContent = "AISeL groups collections by Digital Commons container template (Journal, Conference, Series). Many full conferences (e.g. ECIS 2019–2023, PACIS ≤2023, WI, ACIS) and TREOs live inside 'Series', but AISeL2RIS still exports them with clean Zotero RIS types.";
+            } else {
+                hintEl.hidden = true;
+            }
+        }
 
         let buckets = [];
         if (state.sidebarTab === "categories") {
@@ -2211,6 +2658,22 @@
                     badge: cat.risBadge,
                     badgeColor: cat.color,
                     badgeBg: cat.bg,
+                    items
+                });
+            }
+        } else if (state.sidebarTab === "aiselTypes") {
+            const grouped = groupRecordsBy(state.allRecords, (r) => r.aiselType || "Conference");
+            for (const at of AISEL_TYPES) {
+                const items = grouped[at.id] ?? [];
+                if (items.length === 0) continue;
+                buckets.push({
+                    filterType: "aiselType",
+                    key: at.id,
+                    label: `AISeL: ${at.label}`,
+                    title: at.description,
+                    badge: at.id.toUpperCase(),
+                    badgeColor: at.color,
+                    badgeBg: at.bg,
                     items
                 });
             }
@@ -2315,23 +2778,57 @@
         listEl.replaceChildren(...nodes);
     }
 
+    function sortRecordsList(records) {
+        switch (state.sortBy) {
+            case "aiselType":
+                return records.toSorted((a, b) => {
+                    const oa = AISEL_TYPE_MAP[a.aiselType]?.order ?? 99;
+                    const ob = AISEL_TYPE_MAP[b.aiselType]?.order ?? 99;
+                    return oa - ob || (b.numericYear - a.numericYear) || a.index - b.index;
+                });
+            case "category":
+                return records.toSorted((a, b) => {
+                    const oa = CATEGORY_MAP[a.category]?.order ?? 99;
+                    const ob = CATEGORY_MAP[b.category]?.order ?? 99;
+                    return oa - ob || (b.numericYear - a.numericYear) || a.index - b.index;
+                });
+            case "yearDesc":
+                return records.toSorted((a, b) => (b.numericYear - a.numericYear) || a.index - b.index);
+            case "yearAsc":
+                return records.toSorted((a, b) => {
+                    const ya = a.numericYear || 9999;
+                    const yb = b.numericYear || 9999;
+                    return (ya - yb) || a.index - b.index;
+                });
+            case "venueAsc":
+                return records.toSorted((a, b) => a.publicationTitle.localeCompare(b.publicationTitle) || (b.numericYear - a.numericYear));
+            case "titleAsc":
+                return records.toSorted((a, b) => a.title.localeCompare(b.title));
+            case "relevance":
+            default:
+                return records.toSorted((a, b) => a.index - b.index);
+        }
+    }
+
     function recomputeFilteredAndRenderArticles() {
         const q = state.searchQuery.trim().toLowerCase();
         const af = state.activeFilter;
 
-        state.filteredRecords = state.allRecords.filter((rec) => {
+        const matching = state.allRecords.filter((rec) => {
             if (af) {
                 if (af.type === "category" && rec.category !== af.value) return false;
+                if (af.type === "aiselType" && rec.aiselType !== af.value) return false;
                 if (af.type === "venue" && rec.venueGroup !== af.value) return false;
                 if (af.type === "year" && rec.year !== af.value) return false;
             }
             if (q) {
-                const haystack = `${rec.title} ${rec.authors.join(" ")} ${rec.publicationTitle} ${rec.year} ${rec.abstract}`.toLowerCase();
+                const haystack = `${rec.title} ${rec.authors.join(" ")} ${rec.publicationTitle} ${rec.aiselType} ${rec.year} ${rec.abstract}`.toLowerCase();
                 if (!haystack.includes(q)) return false;
             }
             return true;
         });
 
+        state.filteredRecords = sortRecordsList(matching);
         renderFilterStatusBar();
         renderArticleListInitial();
     }
@@ -2341,12 +2838,15 @@
         if (!bar) return;
 
         const leftSpan = document.createElement("span");
-        let statusText = `Showing ${state.filteredRecords.length.toLocaleString()} of ${state.allRecords.length.toLocaleString()} loaded articles`;
+        let statusText = `Matching view: ${state.filteredRecords.length.toLocaleString()} of ${state.allRecords.length.toLocaleString()} total search results`;
         if (state.activeFilter) {
-            const filterName = state.activeFilter.type === "category"
-                ? (CATEGORY_MAP[state.activeFilter.value]?.label || state.activeFilter.value)
-                : state.activeFilter.value;
-            statusText += ` · Filtered by: ${filterName}`;
+            let filterName = state.activeFilter.value;
+            if (state.activeFilter.type === "category") {
+                filterName = CATEGORY_MAP[state.activeFilter.value]?.label || filterName;
+            } else if (state.activeFilter.type === "aiselType") {
+                filterName = `AISeL: ${filterName}`;
+            }
+            statusText += ` · Filter: ${filterName}`;
         }
         leftSpan.textContent = statusText;
 
@@ -2407,6 +2907,11 @@
         badge.style.borderColor = cat.border;
         badge.textContent = `${cat.shortLabel} · ${rec.risType}`;
 
+        const aiselPill = document.createElement("span");
+        aiselPill.className = "aisel2ris-aisel-pill";
+        aiselPill.title = `AISeL coarse container category: ${rec.aiselType}`;
+        aiselPill.textContent = `AISeL: ${rec.aiselType}`;
+
         const venueMeta = [];
         if (rec.publicationTitle) venueMeta.push(rec.publicationTitle);
         if (rec.volume) venueMeta.push(`Vol. ${rec.volume}${rec.issue ? `, Iss. ${rec.issue}` : ""}`);
@@ -2421,7 +2926,7 @@
         venueSpan.className = "aisel2ris-article-venue";
         venueSpan.textContent = venueMeta.join(" · ");
 
-        topRow.append(badge, venueSpan);
+        topRow.append(badge, aiselPill, venueSpan);
 
         const titleDiv = document.createElement("div");
         titleDiv.className = "aisel2ris-article-title";
@@ -2479,8 +2984,7 @@
     }
 
     function appendNextArticleBatch(listEl) {
-        const sentinelExisting = listEl.querySelector(".aisel2ris-sentinel");
-        sentinelExisting?.remove();
+        listEl.querySelector(".aisel2ris-sentinel")?.remove();
 
         const slice = state.filteredRecords.slice(state.renderedCount, state.renderedCount + RENDER_BATCH_SIZE);
         if (slice.length === 0) return;
@@ -2504,7 +3008,7 @@
                         appendNextArticleBatch(listEl);
                     }
                 },
-                { root: listEl, rootMargin: "280px" }
+                { root: listEl, rootMargin: "300px" }
             );
             scrollObserver.observe(sentinel);
         } else {
@@ -2527,17 +3031,23 @@
     function updateFooterSummary() {
         const summaryEl = document.getElementById("aisel2ris-selection-summary");
         const downloadBtn = document.getElementById("aisel2ris-download-btn");
+        const downloadAllBtn = document.getElementById("aisel2ris-download-all-btn");
         const count = state.selectedIds.size;
         const total = state.allRecords.length;
 
         if (summaryEl) {
-            summaryEl.textContent = `${count.toLocaleString()} of ${total.toLocaleString()} articles selected for RIS export`;
+            summaryEl.textContent = `${count.toLocaleString()} of ${total.toLocaleString()} search results selected`;
+        }
+        if (downloadAllBtn) {
+            downloadAllBtn.hidden = (count === total || total === 0);
+            downloadAllBtn.textContent = `Download All (${total.toLocaleString()})`;
         }
         if (downloadBtn && downloadBtn.dataset.busy !== "true") {
             downloadBtn.disabled = count === 0;
-            downloadBtn.replaceChildren(
-                document.createTextNode(`Download RIS (${count.toLocaleString()})`)
-            );
+            const label = count === total
+                ? `Download All RIS (${total.toLocaleString()})`
+                : `Download Selected RIS (${count.toLocaleString()})`;
+            downloadBtn.replaceChildren(document.createTextNode(label));
         }
     }
 
@@ -2548,41 +3058,44 @@
     }
 
     // =========================================================================
-    // 9. End-to-End Export Actions
+    // 9. End-to-End Export Flows (Modal Selection & 1-Click Direct Download)
     // =========================================================================
 
-    async function handleOpenExportFlow() {
-        if (isFetchingRefer) return;
+    async function handleExportEntry(directDownload = false) {
+        if (isBusyExporting) return;
 
-        setAllPageButtonsExporting(true);
+        const abortController = new AbortController();
+        activeOperationAbort = abortController;
+        setAllPageButtonsExporting(true, "Exporting...");
+
         try {
-            const referUrl = buildReferExportUrl();
-            const response = await fetch(referUrl, {
-                credentials: "same-origin",
-                signal: AbortSignal.timeout(45000)
-            });
+            const { records } = await fetchAllSearchRecords((loaded, total) => {
+                const label = total > 0
+                    ? `Exporting... (${loaded.toLocaleString()}/${total.toLocaleString()})`
+                    : `Exporting... (${loaded.toLocaleString()})`;
+                setAllPageButtonsExporting(true, label);
+            }, abortController.signal);
 
-            if (!response.ok) {
-                throw new Error(`AISeL export endpoint returned HTTP ${response.status}`);
-            }
-
-            const referText = await response.text();
-            const rawRecords = parseReferExport(referText);
-
-            if (rawRecords.length === 0) {
-                showToast("No exportable records were returned for this AISeL search.", "error");
+            if (records.length === 0) {
+                showToast("No exportable records were found for this AISeL search.", "error");
                 return;
             }
 
-            const domPdfMap = harvestVisibleDomPdfLinks();
-            const records = rawRecords.map((raw, idx) => classifyAndNormalizeRecord(raw, idx, domPdfMap));
+            // 1-Click Direct Download: export ALL matching search results immediately to `.ris`
+            if (directDownload) {
+                const risContent = buildRisContent(records);
+                const filename = buildExportFilename();
+                triggerRisDownload(risContent, filename);
+                showToast(`Downloaded all ${records.length.toLocaleString()} search results to ${filename}`);
+                return;
+            }
 
+            // Open interactive Selection & Category Sorting Modal
             state.allRecords = records;
             state.selectedIds = new Set(records.map((r) => r.id));
             state.activeFilter = null;
             state.searchQuery = "";
-            state.totalOnPage = getTotalResultsOnPage();
-            // Auto-enable Deep Enrichment when result set is concise (<= 25 items), toggleable any time
+            state.sortBy = "relevance";
             state.deepEnrich = records.length <= 25;
 
             const dlg = ensureDialog();
@@ -2592,20 +3105,13 @@
             const searchInput = document.getElementById("aisel2ris-search-input");
             if (searchInput) searchInput.value = "";
 
+            const sortSelect = document.getElementById("aisel2ris-sort-select");
+            if (sortSelect) sortSelect.value = "relevance";
+
             const subtitle = document.getElementById("aisel2ris-subtitle");
             if (subtitle) {
-                const catSummaryCount = new Set(records.map((r) => r.category)).size;
-                subtitle.textContent = `Classified ${records.length.toLocaleString()} records from AISeL Bibliography Export across ${catSummaryCount} categories`;
-            }
-
-            const capBanner = document.getElementById("aisel2ris-cap-banner");
-            if (capBanner) {
-                if (state.totalOnPage && state.totalOnPage > records.length && records.length >= 2990) {
-                    capBanner.hidden = false;
-                    capBanner.textContent = `Note: AISeL caps single bibliography exports at 3,000 records (your search matched ${state.totalOnPage.toLocaleString()} total results). Add a Publication Year or Publication facet on AISeL to export in smaller batches if needed.`;
-                } else {
-                    capBanner.hidden = true;
-                }
+                const catCount = new Set(records.map((r) => r.category)).size;
+                subtitle.textContent = `Loaded all ${records.length.toLocaleString()} search results across ${catCount} categories`;
             }
 
             renderSidebarList();
@@ -2616,60 +3122,62 @@
                 dlg.showModal();
             }
         } catch (err) {
-            const msg = (err instanceof DOMException && err.name === "TimeoutError")
-                ? "AISeL export request timed out. Try narrowing your search query."
-                : `Export failed: ${err.message || err}`;
-            console.error("[AISeL2RIS]", new Error(msg, { cause: err }));
-            showToast(msg, "error");
+            if (err instanceof DOMException && err.name === "AbortError") {
+                showToast("Export cancelled.");
+            } else {
+                const msg = (err instanceof DOMException && err.name === "TimeoutError")
+                    ? "AISeL export request timed out. Please try again."
+                    : `Export failed: ${err.message || err}`;
+                console.error("[AISeL2RIS]", new Error(msg, { cause: err }));
+                showToast(msg, "error");
+            }
         } finally {
+            activeOperationAbort = null;
             setAllPageButtonsExporting(false);
         }
     }
 
-    async function handleDownloadSelectedRis() {
-        const selectedRecords = state.allRecords.filter((r) => state.selectedIds.has(r.id));
-        if (selectedRecords.length === 0 || activeDownloadAbort) return;
+    async function executeRisDownload(targetRecords) {
+        if (!targetRecords || targetRecords.length === 0 || activeOperationAbort) return;
 
         const downloadBtn = document.getElementById("aisel2ris-download-btn");
+        const downloadAllBtn = document.getElementById("aisel2ris-download-all-btn");
         const cancelBtn = document.getElementById("aisel2ris-cancel-btn");
         const abortController = new AbortController();
-        activeDownloadAbort = abortController;
+        activeOperationAbort = abortController;
 
-        setAllPageButtonsExporting(true);
+        setAllPageButtonsExporting(true, "Exporting...");
         if (downloadBtn) {
             downloadBtn.dataset.busy = "true";
             downloadBtn.disabled = true;
             downloadBtn.replaceChildren(parseSvgMarkup(SPINNER_SVG), document.createTextNode("Exporting..."));
         }
-        if (cancelBtn && state.deepEnrich) {
-            cancelBtn.textContent = "Abort";
-        }
+        if (downloadAllBtn) downloadAllBtn.disabled = true;
+        if (cancelBtn && state.deepEnrich) cancelBtn.textContent = "Abort";
 
         try {
             if (state.deepEnrich) {
-                const unenriched = selectedRecords.filter((r) => !r.enriched);
+                const unenriched = targetRecords.filter((r) => !r.enriched);
                 if (unenriched.length > 0) {
                     await enrichRecordsPool(unenriched, abortController.signal, (done, total) => {
-                        const progressLabel = `Exporting... (${done}/${total})`;
+                        const progressLabel = `Exporting... (${done.toLocaleString()}/${total.toLocaleString()})`;
                         if (downloadBtn) {
                             downloadBtn.replaceChildren(
                                 parseSvgMarkup(SPINNER_SVG),
                                 document.createTextNode(progressLabel)
                             );
                         }
-                        for (const btn of document.querySelectorAll(".aisel2ris-trigger-btn")) {
-                            setButtonExportingState(btn, true, progressLabel);
-                        }
+                        setAllPageButtonsExporting(true, progressLabel);
                     });
                 }
             }
 
-            const risContent = buildRisContent(selectedRecords);
+            const risContent = buildRisContent(targetRecords);
             const filename = buildExportFilename();
             triggerRisDownload(risContent, filename);
 
             dialogEl?.close();
-            showToast(`Exported ${selectedRecords.length.toLocaleString()} references to ${filename}`);
+            showToast(`Exported ${targetRecords.length.toLocaleString()} references to ${filename}`);
         } catch (err) {
             if (err instanceof DOMException && err.name === "AbortError") {
                 showToast("Export cancelled.");
@@ -2678,14 +3186,11 @@
                 showToast(`Export error: ${err.message || err}`, "error");
             }
         } finally {
-            activeDownloadAbort = null;
+            activeOperationAbort = null;
             setAllPageButtonsExporting(false);
-            if (downloadBtn) {
-                delete downloadBtn.dataset.busy;
-            }
-            if (cancelBtn) {
-                cancelBtn.textContent = "Close";
-            }
+            if (downloadBtn) delete downloadBtn.dataset.busy;
+            if (downloadAllBtn) downloadAllBtn.disabled = false;
+            if (cancelBtn) cancelBtn.textContent = "Close";
             updateFooterSummary();
         }
     }
@@ -2694,21 +3199,25 @@
     // 10. Initialization & YUI3 Dynamic DOM Observer
     // =========================================================================
 
-    mountSearchButtons();
-
-    const domObserver = new MutationObserver(() => {
-        if (!document.getElementById("aisel2ris-toolbar-btn") || document.querySelectorAll(".aisel2ris-inline-btn").length === 0) {
-            mountSearchButtons();
-        }
-    });
-
-    if (document.body) {
-        domObserver.observe(document.body, { childList: true, subtree: true });
-    } else {
-        window.addEventListener("DOMContentLoaded", () => {
-            mountSearchButtons();
-            domObserver.observe(document.body, { childList: true, subtree: true });
+    function initDomIntegration() {
+        mountSearchButtons();
+        const domObserver = new MutationObserver(() => {
+            if (
+                !document.getElementById("aisel2ris-toolbar-btn") ||
+                document.querySelectorAll(".aisel2ris-inline-group").length === 0
+            ) {
+                mountSearchButtons();
+            }
         });
+        if (document.body) {
+            domObserver.observe(document.body, { childList: true, subtree: true });
+        }
+    }
+
+    if (document.readyState === "loading") {
+        window.addEventListener("DOMContentLoaded", initDomIntegration, { once: true });
+    } else {
+        initDomIntegration();
     }
 
 })();
